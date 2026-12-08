@@ -1,0 +1,166 @@
+{
+  "$note": "Build sheet for Trigger.dev (triggerdotdev/trigger.dev, Apache-2.0), pinned to v4.9.4 (2026-12-08). Topology: upstream hosting/docker webapp + worker compose files with Railway's constraints applied. The point of this template: upstream's supervisor starts every task run as a Docker container and needs /var/run/docker.sock (or Kubernetes), which Railway does not provide, so both existing marketplace templates either skip task execution or provision a DigitalOcean droplet. Probed live on 2026-12-08 (project trigger-probe): a Railway replica is a VM (kernel 6.18-railway), root with every capability, cgroup2, 15 GB RAM visible; dockerd starts on overlay2 and pulls images, and runc only fails because /sys/fs/cgroup is the VM root's cgroup2 mounted twice (rw, then ro on top). Remounting cgroup2 from inside the replica's cgroup namespace plus moby's dind cgroup delegation lets nested containers run with memory limits, outbound internet and private DNS. So the supervisor service is upstream's image plus Alpine's docker-engine and a boot script (supervisor/), and runners use the host network. Dropped from compose: docker-socket-proxy (same container), s2 + s2-init (REALTIME_STREAMS_DEFAULT_VERSION=v1, Redis-backed; s2-lite is distroless and needs a generated init file), MinIO (a Railway bucket), traefik. Policy gate CLEAR (2026-12-08): only the deployer receives traffic; task runs execute the deployer's own code, and sign-in is locked to ADMIN_EMAIL so strangers cannot run code on the deployer's compute. upsert.py strips every $note key, expands @file values, and mints fresh UUIDs.",
+  "name": "Trigger.dev",
+  "buckets": ["trigger-packets"],
+  "services": {
+    "webapp": {
+      "$note": "Upstream image unchanged. Start command writes webapp-boot.sh from a variable and runs it: escapes ADMIN_EMAIL into WHITELISTED_EMAILS/ADMIN_EMAILS, pins the bootstrap worker group's token hash to TRIGGER_WORKER_TOKEN (the split-deploy handoff upstream leaves to copying a token out of logs), then execs upstream's scripts/entrypoint.sh, which runs Postgres and ClickHouse migrations before the server. Named webapp, not Trigger.dev: a dot in a service name breaks ${{service.VAR}} references.",
+      "icon": "https://raw.githubusercontent.com/triggerdotdev/trigger.dev/v4.9.4/docs/images/favicon.png",
+      "source": {"image": "ghcr.io/triggerdotdev/trigger.dev:v4.9.4"},
+      "deploy": {
+        "startCommand": "/bin/sh -c \"printenv RAILWAY_WEBAPP_BOOT > /tmp/railway-boot.sh && exec /bin/sh /tmp/railway-boot.sh\"",
+        "healthcheckPath": "/healthcheck",
+        "restartPolicyType": "ON_FAILURE",
+        "restartPolicyMaxRetries": 10
+      },
+      "networking": {"port": 3000},
+      "variables": {
+        "ADMIN_EMAIL": {"$note": "The only prompt. Becomes the sign-in allowlist and admin. Without an email provider the magic link is printed to these deploy logs, so only someone with access to the Railway project can sign in either way.", "description": "Your email address. Only this address can sign in, and it becomes the instance admin."},
+        "PORT": {"defaultValue": "3000", "description": "Port the dashboard and API listen on."},
+        "RAILWAY_WEBAPP_BOOT": {"defaultValue": "@webapp-boot.sh", "description": "Boot script: sign-in allowlist and worker token handoff, then upstream's entrypoint."},
+        "APP_ORIGIN": {"defaultValue": "https://${{RAILWAY_PUBLIC_DOMAIN}}", "description": "Public URL of the dashboard."},
+        "LOGIN_ORIGIN": {"defaultValue": "https://${{RAILWAY_PUBLIC_DOMAIN}}", "description": "Public URL used in magic links."},
+        "API_ORIGIN": {"defaultValue": "https://${{RAILWAY_PUBLIC_DOMAIN}}", "description": "Public URL the SDK and CLI call."},
+        "DEV_OTEL_EXPORTER_OTLP_ENDPOINT": {"defaultValue": "https://${{RAILWAY_PUBLIC_DOMAIN}}/otel", "description": "Where `trigger dev` sends traces."},
+        "DATABASE_URL": {"defaultValue": "postgresql://postgres:${{Postgres.POSTGRES_PASSWORD}}@${{Postgres.RAILWAY_PRIVATE_DOMAIN}}:5432/trigger?schema=public&sslmode=disable", "description": "Postgres on the private network."},
+        "DIRECT_URL": {"defaultValue": "postgresql://postgres:${{Postgres.POSTGRES_PASSWORD}}@${{Postgres.RAILWAY_PRIVATE_DOMAIN}}:5432/trigger?schema=public&sslmode=disable", "description": "Postgres for migrations."},
+        "REDIS_HOST": {"defaultValue": "${{Redis.RAILWAY_PRIVATE_DOMAIN}}", "description": "Redis host."},
+        "REDIS_PORT": {"defaultValue": "6379", "description": "Redis port."},
+        "REDIS_PASSWORD": {"defaultValue": "${{Redis.REDIS_PASSWORD}}", "description": "Redis password."},
+        "REDIS_TLS_DISABLED": {"defaultValue": "true", "description": "Private network Redis has no TLS."},
+        "ELECTRIC_ORIGIN": {"defaultValue": "http://${{Electric.RAILWAY_PRIVATE_DOMAIN}}:3000", "description": "Electric sync service for realtime run updates."},
+        "CLICKHOUSE_URL": {"defaultValue": "http://default:${{ClickHouse.CLICKHOUSE_PASSWORD}}@${{ClickHouse.RAILWAY_PRIVATE_DOMAIN}}:8123?secure=false", "description": "ClickHouse for run analytics and logs."},
+        "RUN_REPLICATION_CLICKHOUSE_URL": {"defaultValue": "http://default:${{ClickHouse.CLICKHOUSE_PASSWORD}}@${{ClickHouse.RAILWAY_PRIVATE_DOMAIN}}:8123", "description": "ClickHouse target for run replication."},
+        "RUN_REPLICATION_ENABLED": {"defaultValue": "1", "description": "Replicate runs from Postgres to ClickHouse."},
+        "EVENT_REPOSITORY_DEFAULT_STORE": {"$note": "Upstream recommends clickhouse_v2 for production: run logs and spans go to ClickHouse instead of growing the TaskEvent table without bound.", "defaultValue": "clickhouse_v2", "description": "Store run logs and traces in ClickHouse."},
+        "SESSION_SECRET": {"defaultValue": "${{secret(32, \"abcdef0123456789\")}}", "description": "Signs session cookies."},
+        "MAGIC_LINK_SECRET": {"defaultValue": "${{secret(32, \"abcdef0123456789\")}}", "description": "Signs magic links."},
+        "ENCRYPTION_KEY": {"$note": "Must be exactly 32 bytes (env.server.ts). Encrypts stored secrets; never change it after first boot.", "defaultValue": "${{secret(32, \"abcdef0123456789\")}}", "description": "Encrypts environment variables you store. Never change it."},
+        "PROVIDER_SECRET": {"defaultValue": "${{secret(32, \"abcdef0123456789\")}}", "description": "Control-plane secret."},
+        "COORDINATOR_SECRET": {"defaultValue": "${{secret(32, \"abcdef0123456789\")}}", "description": "Control-plane secret."},
+        "MANAGED_WORKER_SECRET": {"defaultValue": "${{secret(32, \"abcdef0123456789\")}}", "description": "Shared with the supervisor."},
+        "TRIGGER_BOOTSTRAP_ENABLED": {"defaultValue": "1", "description": "Create the default worker group on first boot."},
+        "TRIGGER_BOOTSTRAP_WORKER_GROUP_NAME": {"defaultValue": "bootstrap", "description": "Name of the default worker group."},
+        "TRIGGER_WORKER_TOKEN": {"$note": "Not read by upstream's webapp. webapp-boot.sh pins the bootstrap group's token hash to it, and the supervisor references it.", "defaultValue": "tr_wgt_${{secret(40)}}", "description": "Worker group token the supervisor authenticates with."},
+        "DEPLOY_REGISTRY_HOST": {"defaultValue": "${{registry.RAILWAY_PUBLIC_DOMAIN}}", "description": "Registry your CLI pushes task images to."},
+        "DEPLOY_REGISTRY_NAMESPACE": {"defaultValue": "trigger", "description": "Image namespace in the registry."},
+        "DEPLOY_REGISTRY_USERNAME": {"defaultValue": "${{registry.REGISTRY_USERNAME}}", "description": "Registry username."},
+        "DEPLOY_REGISTRY_PASSWORD": {"defaultValue": "${{registry.REGISTRY_PASSWORD}}", "description": "Registry password."},
+        "OBJECT_STORE_BASE_URL": {"$note": "Virtual-hosted style. aws4fetch appends packets/<project>/<env>/... as the key, so payloads land under packets/ in this bucket.", "defaultValue": "https://${{trigger-packets.BUCKET}}.t3.storageapi.dev", "description": "Bucket for large payloads and outputs."},
+        "OBJECT_STORE_ACCESS_KEY_ID": {"defaultValue": "${{trigger-packets.ACCESS_KEY_ID}}", "description": "Bucket access key."},
+        "OBJECT_STORE_SECRET_ACCESS_KEY": {"defaultValue": "${{trigger-packets.SECRET_ACCESS_KEY}}", "description": "Bucket secret key."},
+        "OBJECT_STORE_REGION": {"defaultValue": "${{trigger-packets.REGION}}", "description": "Bucket region."},
+        "REALTIME_STREAMS_DEFAULT_VERSION": {"defaultValue": "v1", "description": "Redis-backed realtime streams (v2 needs a separate S2 server)."},
+        "NODE_MAX_OLD_SPACE_SIZE": {"$note": "entrypoint.sh defaults to 8192 MB, which lets the heap outgrow a modest Railway replica before GC runs.", "defaultValue": "2048", "description": "Node heap limit in MB."},
+        "APP_LOG_LEVEL": {"defaultValue": "info", "description": "Webapp log level."},
+        "GRACEFUL_SHUTDOWN_TIMEOUT": {"defaultValue": "1000", "description": "Shutdown grace period in ms."}
+      }
+    },
+    "supervisor": {
+      "$note": "Upstream supervisor + dockerd in one container (supervisor/Dockerfile). Private only. Runners join the host network (image ENV DOCKER_RUNNER_NETWORKS=host, TRIGGER_WORKLOAD_API_DOMAIN=127.0.0.1), so they reach the workload API on loopback and everything else over the private network. Volume at /var/lib/docker keeps pulled task images across restarts. PORT=8020 points Railway's healthcheck at the workload API's /health.",
+      "icon": "https://raw.githubusercontent.com/triggerdotdev/trigger.dev/v4.9.4/docs/images/favicon.png",
+      "source": {"image": "ghcr.io/hmseeb/trigger-dev-railway-supervisor:v4.9.4-r1"},
+      "deploy": {
+        "healthcheckPath": "/health",
+        "restartPolicyType": "ALWAYS"
+      },
+      "volumeMounts": {"mountPath": "/var/lib/docker"},
+      "variables": {
+        "PORT": {"defaultValue": "8020", "description": "Workload API port, also used for the healthcheck."},
+        "TRIGGER_API_URL": {"defaultValue": "http://${{webapp.RAILWAY_PRIVATE_DOMAIN}}:3000", "description": "Webapp on the private network."},
+        "OTEL_EXPORTER_OTLP_ENDPOINT": {"defaultValue": "http://${{webapp.RAILWAY_PRIVATE_DOMAIN}}:3000/otel", "description": "Where task runs send traces and logs."},
+        "TRIGGER_WORKER_TOKEN": {"defaultValue": "${{webapp.TRIGGER_WORKER_TOKEN}}", "description": "Worker group token."},
+        "MANAGED_WORKER_SECRET": {"defaultValue": "${{webapp.MANAGED_WORKER_SECRET}}", "description": "Shared with the webapp."},
+        "DOCKER_REGISTRY_URL": {"defaultValue": "${{registry.RAILWAY_PUBLIC_DOMAIN}}", "description": "Registry task images are pulled from."},
+        "DOCKER_REGISTRY_USERNAME": {"defaultValue": "${{registry.REGISTRY_USERNAME}}", "description": "Registry username."},
+        "DOCKER_REGISTRY_PASSWORD": {"defaultValue": "${{registry.REGISTRY_PASSWORD}}", "description": "Registry password."},
+        "TRIGGER_WORKER_INSTANCE_NAME": {"defaultValue": "railway-${{RAILWAY_REPLICA_ID}}", "description": "Name this worker reports to the webapp."}
+      }
+    },
+    "registry": {
+      "$note": "registry:2.8.3 + basic auth from two variables (registry/Dockerfile). Public: `npx trigger.dev deploy` builds on the deployer's machine and pushes here, and the image ref the webapp records (and the supervisor pulls) uses this public host.",
+      "icon": "https://cdn.simpleicons.org/docker",
+      "source": {"image": "ghcr.io/hmseeb/trigger-dev-railway-registry:v4.9.4-r1"},
+      "deploy": {
+        "healthcheckPath": "/",
+        "restartPolicyType": "ON_FAILURE",
+        "restartPolicyMaxRetries": 10
+      },
+      "networking": {"port": 5000},
+      "volumeMounts": {"mountPath": "/var/lib/registry"},
+      "variables": {
+        "PORT": {"defaultValue": "5000", "description": "Registry port."},
+        "REGISTRY_USERNAME": {"defaultValue": "trigger", "description": "Username for docker login."},
+        "REGISTRY_PASSWORD": {"defaultValue": "${{secret(32)}}", "description": "Password for docker login."}
+      }
+    },
+    "Postgres": {
+      "$note": "Official postgres:17. wal_level=logical is required by Electric and by run replication to ClickHouse. PGDATA in a subdirectory because Railway volumes carry lost+found.",
+      "icon": "https://devicons.railway.app/i/postgresql.svg",
+      "source": {"image": "postgres:17"},
+      "deploy": {
+        "startCommand": "/bin/sh -c \"exec docker-entrypoint.sh postgres -c wal_level=logical -c max_connections=200\"",
+        "restartPolicyType": "ON_FAILURE",
+        "restartPolicyMaxRetries": 10
+      },
+      "volumeMounts": {"mountPath": "/var/lib/postgresql/data"},
+      "variables": {
+        "POSTGRES_USER": {"defaultValue": "postgres", "description": "Superuser name."},
+        "POSTGRES_PASSWORD": {"defaultValue": "${{secret(32)}}", "description": "Superuser password."},
+        "POSTGRES_DB": {"defaultValue": "trigger", "description": "Database Trigger.dev uses."},
+        "PGDATA": {"defaultValue": "/var/lib/postgresql/data/pgdata", "description": "Data directory inside the volume."}
+      }
+    },
+    "Redis": {
+      "$note": "Redis Inc.'s canonical Railway shape (gotchas.md): official image, lost+found removed, password required. Append-only so queued runs survive a restart.",
+      "icon": "https://devicons.railway.app/i/redis.svg",
+      "source": {"image": "redis:7.4"},
+      "deploy": {
+        "startCommand": "/bin/sh -c \"rm -rf /data/lost+found && exec docker-entrypoint.sh redis-server --requirepass $REDIS_PASSWORD --appendonly yes --save 60 1\"",
+        "restartPolicyType": "ON_FAILURE",
+        "restartPolicyMaxRetries": 10
+      },
+      "volumeMounts": {"mountPath": "/data"},
+      "variables": {
+        "REDIS_PASSWORD": {"defaultValue": "${{secret(32)}}", "description": "Redis password."}
+      }
+    },
+    "ClickHouse": {
+      "$note": "Upstream's pin (26.2) and its three config files, written from variables at boot because Railway has no file mounts. data-paths.xml keeps data under data/ (also away from the volume's lost+found).",
+      "icon": "https://cdn.simpleicons.org/clickhouse",
+      "source": {"image": "clickhouse/clickhouse-server:26.2"},
+      "deploy": {
+        "startCommand": "/bin/sh -c \"printenv CH_CONFIG_OVERRIDE > /etc/clickhouse-server/config.d/override.xml && printenv CH_DATA_PATHS > /etc/clickhouse-server/config.d/data-paths.xml && printenv CH_USERS_OVERRIDE > /etc/clickhouse-server/users.d/override.xml && exec /entrypoint.sh\"",
+        "restartPolicyType": "ON_FAILURE",
+        "restartPolicyMaxRetries": 10
+      },
+      "volumeMounts": {"mountPath": "/var/lib/clickhouse"},
+      "variables": {
+        "CLICKHOUSE_USER": {"defaultValue": "default", "description": "ClickHouse user."},
+        "CLICKHOUSE_PASSWORD": {"defaultValue": "${{secret(32)}}", "description": "ClickHouse password."},
+        "CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT": {"defaultValue": "1", "description": "Let the default user manage access."},
+        "CH_CONFIG_OVERRIDE": {"defaultValue": "@clickhouse/override.xml", "description": "Server config: small-machine limits, no telemetry tables."},
+        "CH_DATA_PATHS": {"defaultValue": "@clickhouse/data-paths.xml", "description": "Data layout under the volume."},
+        "CH_USERS_OVERRIDE": {"defaultValue": "@clickhouse/users-override.xml", "description": "Query profile for small machines."}
+      }
+    },
+    "Electric": {
+      "$note": "Upstream's pin. Private only; the webapp proxies it. ELECTRIC_INSECURE matches upstream (no API secret on a private network).",
+      "icon": "https://raw.githubusercontent.com/electric-sql/electric/3f9809fb0bd8/examples/linearlite/public/electric-icon.png",
+      "source": {"image": "electricsql/electric:1.2.4"},
+      "deploy": {
+        "healthcheckPath": "/v1/health",
+        "restartPolicyType": "ON_FAILURE",
+        "restartPolicyMaxRetries": 10
+      },
+      "variables": {
+        "PORT": {"defaultValue": "3000", "description": "Electric HTTP port."},
+        "ELECTRIC_PORT": {"defaultValue": "3000", "description": "Electric HTTP port."},
+        "DATABASE_URL": {"defaultValue": "postgresql://postgres:${{Postgres.POSTGRES_PASSWORD}}@${{Postgres.RAILWAY_PRIVATE_DOMAIN}}:5432/trigger?sslmode=disable", "description": "Postgres to replicate from."},
+        "ELECTRIC_INSECURE": {"defaultValue": "true", "description": "No API secret; Electric is private."},
+        "ELECTRIC_USAGE_REPORTING": {"defaultValue": "false", "description": "No telemetry."},
+        "ELECTRIC_LISTEN_ON_IPV6": {"defaultValue": "true", "description": "Listen on Railway's IPv6 private network."}
+      }
+    }
+  }
+}
