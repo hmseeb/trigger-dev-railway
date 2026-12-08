@@ -1,0 +1,17 @@
+{
+  "projectId": "0fe0c8cf-6cdb-46bd-bb81-8e5ad87e6411",
+  "environmentId": "a2a1946f-89eb-462d-b617-76fb51fe069f",
+  "services": {
+    "webapp": "5d7ca268-272d-4bbf-81b4-07c5e2859f3f",
+    "supervisor": "6f40bb9f-93b6-493c-8c91-4fdb53b2800a",
+    "registry": "8ba61f93-0143-4f32-ba6e-6fc4b14cf5bf",
+    "Postgres": "7ab12622-052d-4d9c-bbbe-974efe20965e",
+    "Redis": "6cc6530c-23ef-4c1b-acd4-9900ed8a8570",
+    "ClickHouse": "9b42a28b-4929-4856-ae15-ff781b6642ae",
+    "Electric": "b1658632-4b30-4d58-8a12-5a8c118fe404"
+  },
+  "domains": {
+    "webapp": "https://webapp-production-92838a07.up.railway.app",
+    "registry": "https://registry-production-6baaa8f8.up.railway.app"
+  }
+}

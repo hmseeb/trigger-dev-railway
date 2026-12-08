@@ -47,6 +47,19 @@ log "dockerd ready ($(docker version --format '{{.Server.Version}}'), storage $(
     docker image prune -af --filter "until=${IMAGE_PRUNE_AFTER:-72h}" >/dev/null 2>&1 || :
   done ) &
 
+# On a fresh deploy the webapp spends a minute or two on migrations; the supervisor exits if it
+# cannot connect, so wait here instead of crash-looping. No healthcheck on this service, so the
+# wait has no deadline.
+if [ -n "${TRIGGER_API_URL:-}" ]; then
+  n=0
+  until wget -q -O /dev/null -T 5 "${TRIGGER_API_URL%/}/healthcheck"; do
+    kill -0 "$dockerd_pid" 2>/dev/null || { log "dockerd exited while waiting"; exit 1; }
+    [ $((n % 6)) = 0 ] && log "waiting for the webapp at $TRIGGER_API_URL"
+    n=$((n + 1)); sleep 5
+  done
+  log "webapp is up"
+fi
+
 "$@" &
 main_pid=$!
 trap 'kill -TERM "$main_pid" "$dockerd_pid" 2>/dev/null || :' TERM INT

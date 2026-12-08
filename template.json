@@ -57,15 +57,13 @@
       }
     },
     "supervisor": {
-      "$note": "Upstream supervisor + dockerd in one container (supervisor/Dockerfile). Private only. Runners join the host network (image ENV DOCKER_RUNNER_NETWORKS=host, TRIGGER_WORKLOAD_API_DOMAIN=127.0.0.1), so they reach the workload API on loopback and everything else over the private network. NO volume, on purpose: probed 2026-12-08, a service with a volume is placed as a plain container (no 'Booting VM' line, cgroup2 a single read-only mount, umount/mount EPERM), so dockerd cannot start runners; without one it gets a VM replica with an ext4 root where everything works. Task images are re-pulled after each restart. PORT=8020 points Railway's healthcheck at the workload API's /health.",
+      "$note": "Upstream supervisor + dockerd in one container (supervisor/Dockerfile). Private only. Runners join the host network (image ENV DOCKER_RUNNER_NETWORKS=host, TRIGGER_WORKLOAD_API_DOMAIN=127.0.0.1), so they reach the workload API on loopback and everything else over the private network. NO volume, on purpose: probed 2026-12-08, a service with a volume is placed as a plain container (no 'Booting VM' line, cgroup2 a single read-only mount, umount/mount EPERM), so dockerd cannot start runners; without one it gets a VM replica with an ext4 root where everything works. Task images are re-pulled after each restart. No healthcheck: boot.sh waits for the webapp's /healthcheck before starting the supervisor (which exits if it cannot connect), and a Railway healthcheck would fail that open-ended wait after 300s on a slow first migration.",
       "icon": "https://raw.githubusercontent.com/triggerdotdev/trigger.dev/v4.9.4/docs/images/favicon.png",
-      "source": {"image": "ghcr.io/hmseeb/trigger-dev-railway-supervisor:v4.9.4-r2"},
+      "source": {"image": "ghcr.io/hmseeb/trigger-dev-railway-supervisor:v4.9.4-r3"},
       "deploy": {
-        "healthcheckPath": "/health",
         "restartPolicyType": "ALWAYS"
       },
       "variables": {
-        "PORT": {"defaultValue": "8020", "description": "Workload API port, also used for the healthcheck."},
         "TRIGGER_API_URL": {"defaultValue": "http://${{webapp.RAILWAY_PRIVATE_DOMAIN}}:3000", "description": "Webapp on the private network."},
         "OTEL_EXPORTER_OTLP_ENDPOINT": {"defaultValue": "http://${{webapp.RAILWAY_PRIVATE_DOMAIN}}:3000/otel", "description": "Where task runs send traces and logs."},
         "TRIGGER_WORKER_TOKEN": {"defaultValue": "${{webapp.TRIGGER_WORKER_TOKEN}}", "description": "Worker group token."},
@@ -79,7 +77,7 @@
     "registry": {
       "$note": "registry:2.8.3 + basic auth from two variables (registry/Dockerfile). Public: `npx trigger.dev deploy` builds on the deployer's machine and pushes here, and the image ref the webapp records (and the supervisor pulls) uses this public host.",
       "icon": "https://cdn.simpleicons.org/docker",
-      "source": {"image": "ghcr.io/hmseeb/trigger-dev-railway-registry:v4.9.4-r2"},
+      "source": {"image": "ghcr.io/hmseeb/trigger-dev-railway-registry:v4.9.4-r3"},
       "deploy": {
         "healthcheckPath": "/",
         "restartPolicyType": "ON_FAILURE",

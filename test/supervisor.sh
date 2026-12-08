@@ -36,6 +36,19 @@ echo "$out" | grep -q NESTED_OK || { echo "$out" | tail -20; fail "no NESTED_OK"
 echo "$out" | grep -qx 268435456 || { echo "$out" | tail -20; fail "memory limit not applied"; }
 echo "ok 3 nested container with host network and 256m limit"
 
+# 5. With TRIGGER_API_URL set, the main command waits until <url>/healthcheck answers.
+docker rm -f trg-sup-wait >/dev/null 2>&1 || :
+docker run -d --name trg-sup-wait --privileged --cgroupns=private --platform linux/amd64 -v /var/lib/docker \
+  -e TRIGGER_API_URL=http://127.0.0.1:18999 "$IMG" sh -c 'echo MAIN_STARTED; sleep 30' >/dev/null
+sleep 15
+docker logs trg-sup-wait 2>&1 | grep -q MAIN_STARTED && { docker rm -f trg-sup-wait >/dev/null; fail "main started before the webapp was up"; }
+docker logs trg-sup-wait 2>&1 | grep -q 'waiting for the webapp' || { docker logs trg-sup-wait 2>&1 | tail; docker rm -f trg-sup-wait >/dev/null; fail "no waiting log"; }
+docker exec trg-sup-wait sh -c 'mkdir -p /www && echo ok > /www/healthcheck && (busybox httpd -p 127.0.0.1:18999 -h /www &)'
+sleep 12
+logs=$(docker logs trg-sup-wait 2>&1); docker rm -f trg-sup-wait >/dev/null
+echo "$logs" | grep -q 'webapp is up' && echo "$logs" | grep -q MAIN_STARTED || { echo "$logs" | tail; fail "main did not start after the webapp came up"; }
+echo "ok 5 waits for the webapp before starting the supervisor"
+
 # boot.sh must be POSIX-clean enough that Railway's raw exec of the ENTRYPOINT works: no CRLF.
 ! grep -q $'\r' supervisor/boot.sh || fail "CRLF in boot.sh"
 echo "ok 4 boot.sh clean"
