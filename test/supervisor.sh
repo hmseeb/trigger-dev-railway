@@ -27,7 +27,8 @@ ep=$(docker image inspect "$IMG" --format '{{json .Config.Entrypoint}}')
 [ "$ep" = '["/usr/bin/dumb-init","--","/boot.sh"]' ] || fail "ENTRYPOINT is $ep"
 echo "ok 2 entrypoint dumb-init /boot.sh, CMD upstream supervisor"
 
-out=$(docker run --rm --privileged --cgroupns=private --platform linux/amd64 "$IMG" \
+# /var/lib/docker is a volume on Railway too; overlay cannot stack on the container's own overlay root.
+out=$(docker run --rm --privileged --cgroupns=private --platform linux/amd64 -v /var/lib/docker "$IMG" \
   sh -c 'docker run --rm --network host -m 256m alpine:3.20 sh -c "echo NESTED_OK; cat /sys/fs/cgroup/memory.max"' 2>&1) \
   || { echo "$out" | tail -20; fail "nested run failed"; }
 echo "$out" | grep -q NESTED_OK || { echo "$out" | tail -20; fail "no NESTED_OK"; }
