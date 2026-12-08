@@ -43,7 +43,7 @@ docker run -d --name trg-sup-wait --privileged --cgroupns=private --platform lin
 sleep 15
 docker logs trg-sup-wait 2>&1 | grep -q MAIN_STARTED && { docker rm -f trg-sup-wait >/dev/null; fail "main started before the webapp was up"; }
 docker logs trg-sup-wait 2>&1 | grep -q 'waiting for the webapp' || { docker logs trg-sup-wait 2>&1 | tail; docker rm -f trg-sup-wait >/dev/null; fail "no waiting log"; }
-docker exec trg-sup-wait sh -c 'mkdir -p /www && echo ok > /www/healthcheck && (busybox httpd -p 127.0.0.1:18999 -h /www &)'
+docker exec -d trg-sup-wait node -e 'require("http").createServer((q, r) => r.end("ok")).listen(18999, "127.0.0.1")'
 sleep 12
 logs=$(docker logs trg-sup-wait 2>&1); docker rm -f trg-sup-wait >/dev/null
 echo "$logs" | grep -q 'webapp is up' && echo "$logs" | grep -q MAIN_STARTED || { echo "$logs" | tail; fail "main did not start after the webapp came up"; }
