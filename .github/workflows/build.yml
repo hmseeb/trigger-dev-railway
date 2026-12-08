@@ -13,7 +13,7 @@ permissions:
 env:
   # Bump TAG for every image change; template.json pins it.
   TRIGGER_VERSION: v4.9.4
-  TAG: v4.9.4-r1
+  TAG: v4.9.4-r2
 
 jobs:
   build:

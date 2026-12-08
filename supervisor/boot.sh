@@ -16,7 +16,8 @@ esac
 # to migrate a process across the namespace boundary). A fresh mount made from inside
 # the namespace is rooted at it. Then the moby dind dance: move every process into
 # /init so the root can delegate controllers (no-internal-processes rule).
-if [ "$(stat -fc %T /sys/fs/cgroup 2>/dev/null)" = cgroup2fs ]; then
+# (Detect via /proc/mounts: busybox `stat -f` does not print "cgroup2fs".)
+if grep -q '^[^ ]* /sys/fs/cgroup cgroup2 ' /proc/mounts; then
   while grep -q ' /sys/fs/cgroup ' /proc/mounts; do umount /sys/fs/cgroup || break; done
   mount -t cgroup2 cgroup2 /sys/fs/cgroup
   mkdir -p /sys/fs/cgroup/init
