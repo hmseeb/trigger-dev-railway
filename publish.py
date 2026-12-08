@@ -8,8 +8,8 @@ HERE = pathlib.Path(__file__).parent
 WS = "fc4796db-2c6c-4354-a564-d4a1d900af53"
 TID = (HERE / "template-id").read_text().strip()
 NAME = json.loads((HERE / "template.json").read_text())["name"]
-DESC = "Open source AI agent observability: traces, LLM evals and metrics"
-ICON = "https://raw.githubusercontent.com/chirpz-ai/pandaprobe/v0.10.0/frontend/public/web-app-manifest-512x512.png"
+DESC = "Background jobs and AI agents in TypeScript. Task runs execute on Railway."
+ICON = "https://raw.githubusercontent.com/triggerdotdev/trigger.dev/v4.9.4/docs/images/favicon.png"
 README = (HERE / "TEMPLATE_OVERVIEW.md").read_text()
 assert len(DESC) <= 75 and "\u2014" not in DESC + README
 
@@ -18,5 +18,5 @@ rw.gql("mutation($id:String!,$i:TemplateUpsertSettingsInput!){templateUpsertSett
 got = rw.gql("query($id:String!){template(id:$id){name}}", {"id": TID})["template"]["name"]
 assert got == NAME, got
 r = rw.gql("mutation($id:String!,$i:TemplatePublishInput!){templatePublish(id:$id,input:$i){id code status}}",
-           {"id": TID, "i": {"workspaceId": WS, "category": "AI/ML", "description": DESC, "image": ICON, "readme": README}})
+           {"id": TID, "i": {"workspaceId": WS, "category": "Automation", "description": DESC, "image": ICON, "readme": README}})
 print(r)
