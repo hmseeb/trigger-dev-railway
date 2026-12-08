@@ -1,5 +1,7 @@
 # Trigger.dev on Railway
 
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/triggerdev-official-image)
+
 Railway template for self-hosted [Trigger.dev](https://github.com/triggerdotdev/trigger.dev) v4.9.4, with task runs executing **inside the Railway project**.
 
 Upstream's supervisor starts every run as a container through a host Docker socket or Kubernetes. Railway exposes neither, so the supervisor here runs its own `dockerd`:
